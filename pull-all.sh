@@ -31,6 +31,7 @@ REPOS=(
   ~/.fzf
   ~/.agents
   ~/global-claude
+  ~/MeetingRecords
   ~/icloud-repos/journal.git
   ~/icloud-repos/snippets.git
   ~/icloud-repos/webclips.git

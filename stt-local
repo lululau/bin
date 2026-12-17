@@ -1,0 +1,42 @@
+#!/bin/zsh
+# 本地中文语音转文字（sherpa-onnx + SenseVoiceSmall int8，纯 CPU，无需 API key）
+# 用法: stt-local <音频文件...>   支持 wav/mp3/m4a/flac 等（自动转 16k wav）
+set -e
+SO_DIR=~/lab/sherpa-onnx
+BIN=$SO_DIR/sherpa-onnx-v1.12.15-osx-universal2-static/bin/sherpa-onnx-offline
+MODEL_DIR=$SO_DIR/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
+
+if [ $# -eq 0 ] || [ "$1" = "-h" ]; then
+  echo "用法: stt-local <音频文件...>（输出转写文本到 stdout）"
+  exit 0
+fi
+
+tmpdir=$(mktemp -d)
+trap 'rm -rf $tmpdir' EXIT
+wavs=()
+for f in "$@"; do
+  [ -f "$f" ] || { echo "跳过（不存在）: $f" >&2; continue }
+  w="$tmpdir/$(basename "${f%.*}").wav"
+  ffmpeg -y -hide_banner -loglevel error -i "$f" -ar 16000 -ac 1 "$w"
+  wavs+=("$w")
+done
+[ ${#wavs[@]} -eq 0 ] && { echo "无有效音频" >&2; exit 1 }
+
+# sherpa-onnx-offline 把识别结果 JSON 打到 stderr（stdout 为空）——从 stderr 过滤
+$BIN --tokens=$MODEL_DIR/tokens.txt \
+     --sense-voice-model=$MODEL_DIR/model.int8.onnx \
+     --sense-voice-language=auto \
+     --sense-voice-use-itn=1 \
+     --num-threads=8 \
+     "${wavs[@]}" 2>&1 >/dev/null | python3 -c '
+import sys, json
+for line in sys.stdin:
+    line = line.strip()
+    if not line.startswith("{"):
+        continue
+    try:
+        d = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    print(d.get("text", ""))
+'

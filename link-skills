@@ -5,8 +5,47 @@
 # 以 ~/.agents/skills 和 ~/.agents/claude-commands 为基准
 # 检查并同步 skills 及 claude-commands (符号链接/硬链接) 到各 Agent 技能/命令目录，
 # 并清理目标目录中基准项已删除而遗留的失效托管符号链接。
+#
+# Hermes 目标目录涵盖 default (~/.hermes) 与所有 profiles
+# (~/.hermes/profiles/<name>/skills)；profiles 目录动态发现，新增 profile 自动纳入。
+# ~/.hermes 若是指向 profiles 之外目录的符号链接，会做 inode 去重，
+# 避免同一目录被重复同步两次。
 
 set -euo pipefail
+
+# Hermes profiles 根目录（default ~/.hermes 之外的各 profile）
+HERMES_PROFILES_ROOT="$HOME/.hermes/profiles"
+
+# 收集全部 Hermes skills 目标目录: default + 所有 profiles (按 inode 去重)
+collect_hermes_skills_dirs() {
+    local -a hermes_dirs=()
+    local dir
+    hermes_dirs+=("$HOME/.hermes/skills")
+    if [[ -d "$HERMES_PROFILES_ROOT" ]]; then
+        local profile_dir
+        for profile_dir in "$HERMES_PROFILES_ROOT"/*/; do
+            [[ -d "$profile_dir" ]] || continue
+            dir="${profile_dir%/}/skills"
+            [[ -d "$dir" ]] || mkdir -p "$dir"
+            hermes_dirs+=("$dir")
+        done
+    fi
+
+    # 按 inode 去重 (~/.hermes 为符号链接时 default 目录可能与其他目标重合)
+    local -a unique_dirs=()
+    local -A seen_inodes=()
+    local resolved inode_key
+    for dir in "${hermes_dirs[@]}"; do
+        resolved=$(realpath "$dir" 2>/dev/null || true)
+        [[ -n "$resolved" ]] || resolved="$dir"
+        inode_key="$(stat -f '%d:%i' "$resolved" 2>/dev/null || echo "$resolved")"
+        if [[ -z "${seen_inodes[$inode_key]:-}" ]]; then
+            seen_inodes[$inode_key]=1
+            unique_dirs+=("$dir")
+        fi
+    done
+    printf '%s\n' "${unique_dirs[@]}"
+}
 
 # 终端彩色输出
 BOLD="\033[1m"
@@ -65,11 +104,15 @@ is_link_aligned() {
 # --- 第一阶段: 以 ~/.agents/skills 为基准同步技能 ---
 sync_skills_base() {
     local base_dir="$HOME/.agents/skills"
-    local target_dirs=(
-        "$HOME/.claude/skills"
-        "$HOME/.gemini/antigravity/skills"
-        "$HOME/.hermes/skills"
-    )
+    local -a target_dirs=()
+    local hermes_dir
+    # Claude / Antigravity 目录
+    target_dirs+=("$HOME/.claude/skills")
+    target_dirs+=("$HOME/.gemini/antigravity/skills")
+    # Hermes 目录: default + 所有 profiles
+    while IFS= read -r hermes_dir; do
+        target_dirs+=("$hermes_dir")
+    done < <(collect_hermes_skills_dirs)
 
     echo -e "${BOLD}${CYAN}=================================================================${RESET}"
     echo -e "${BOLD}${CYAN}基准目录 1: ${base_dir}${RESET}"
@@ -142,10 +185,14 @@ sync_skills_base() {
 # --- 第二阶段: 以 ~/.agents/claude-commands 为基准同步命令 (以 skill 代替) ---
 sync_commands_base() {
     local base_dir="$HOME/.agents/claude-commands"
-    local target_dirs=(
-        "$HOME/.gemini/antigravity/skills"
-        "$HOME/.hermes/skills/claude-commands"
-    )
+    local -a target_dirs=()
+    local hermes_dir
+    # Antigravity 目录
+    target_dirs+=("$HOME/.gemini/antigravity/skills")
+    # Hermes 目录: default + 所有 profiles (均落在各自 skills/claude-commands 子目录)
+    while IFS= read -r hermes_dir; do
+        target_dirs+=("$hermes_dir/claude-commands")
+    done < <(collect_hermes_skills_dirs)
 
     echo -e "\n${BOLD}${CYAN}=================================================================${RESET}"
     echo -e "${BOLD}${CYAN}基准目录 2: ${base_dir}${RESET}"
@@ -381,13 +428,16 @@ cleanup_stale_links() {
         "$HOME/.agents/skills"
         "$HOME/.agents/claude-commands"
     )
-    local scan_dirs=(
-        "$HOME/.claude/skills"
-        "$HOME/.gemini/antigravity/skills"
-        "$HOME/.hermes/skills"
-        "$HOME/.config/opencode/command"
-        "$HOME/.zcode/commands"
-    )
+    local scan_dirs=()
+    local hermes_dir
+    scan_dirs+=("$HOME/.claude/skills")
+    scan_dirs+=("$HOME/.gemini/antigravity/skills")
+    # Hermes 目录: default + 所有 profiles
+    while IFS= read -r hermes_dir; do
+        scan_dirs+=("$hermes_dir")
+    done < <(collect_hermes_skills_dirs)
+    scan_dirs+=("$HOME/.config/opencode/command")
+    scan_dirs+=("$HOME/.zcode/commands")
 
     echo -e "\n${BOLD}${CYAN}=================================================================${RESET}"
     echo -e "${BOLD}${CYAN}第五阶段: 清理失效/多余的托管符号链接${RESET}"

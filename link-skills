@@ -6,12 +6,47 @@
 # 检查并同步 skills 及 claude-commands (符号链接/硬链接) 到各 Agent 技能/命令目录，
 # 并清理目标目录中基准项已删除而遗留的失效托管符号链接。
 #
+# 用法: link-skills [选项]
+#   -y, --yes   自动确认全部同步/清理操作，不弹出任何交互提示
+#   -h, --help  显示帮助信息
+#
 # Hermes 目标目录涵盖 default (~/.hermes) 与所有 profiles
 # (~/.hermes/profiles/<name>/skills)；profiles 目录动态发现，新增 profile 自动纳入。
 # ~/.hermes 若是指向 profiles 之外目录的符号链接，会做 inode 去重，
 # 避免同一目录被重复同步两次。
 
 set -euo pipefail
+
+# -y/--yes: 跳过所有交互式确认，直接执行同步/清理操作
+ASSUME_YES=0
+
+usage() {
+    cat <<'EOF'
+用法: link-skills [选项]
+
+选项:
+  -y, --yes   自动确认全部同步/清理操作，不弹出任何交互提示
+  -h, --help  显示本帮助信息
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -y|--yes)
+            ASSUME_YES=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "错误: 未知选项 $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
 
 # Hermes profiles 根目录（default ~/.hermes 之外的各 profile）
 HERMES_PROFILES_ROOT="$HOME/.hermes/profiles"
@@ -56,8 +91,12 @@ RED="\033[31m"
 RESET="\033[0m"
 
 # 交互式确认函数 (兼容终端、管道或重定向)
+# ASSUME_YES=1 (-y/--yes) 时直接确认，不输出提示
 confirm_prompt() {
     local prompt="$1"
+    if [[ "$ASSUME_YES" == 1 ]]; then
+        return 0
+    fi
     local reply=""
     if [ -t 0 ]; then
         read -r -p "$prompt" reply || reply=""
